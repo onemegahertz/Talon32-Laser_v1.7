@@ -110,8 +110,7 @@ export const FIRMWARE_CODE = sanitizeFirmware(String.raw`/*
 #include <ETH.h>
 #include <vector>
 #include <MFRC522.h>
-#include <hd44780.h>
-#include <hd44780ioClass/hd44780_I2Cexp.h>
+#include <TFT_eSPI.h>                  // цветной TFT 2.8" ILI9341 320x240 (SPI)
 #include <RTClib.h>
 #include <ArduinoJson.h>
 
@@ -126,9 +125,16 @@ static const char* DEFAULT_PEER_KEY = "talon-peer-key"; // ключ межтер
 // --- Пины (ESP32 Dev Module) ---
 static const int PIN_RFID_SS   = 5;
 static const int PIN_RFID_RST  = 4;
-static const int PIN_SPI_SCK   = 18;   // VSPI — только RC522
+static const int PIN_SPI_SCK   = 18;   // VSPI: ОБЩАЯ шина RC522 + TFT (+ тач)
 static const int PIN_SPI_MISO  = 19;
 static const int PIN_SPI_MOSI  = 23;
+// --- TFT 2.8" ILI9341 320x240 + сенсор XPT2046 (шина VSPI, свой CS) ---
+static const int PIN_TFT_CS    = 33;   // CS дисплея
+static const int PIN_TFT_DC    = 32;   // Data/Command
+                                       // TFT_RST подключён к выводу EN платы (аппаратный
+                                       // сброс вместе с ESP32 — отдельный GPIO не нужен)
+static const int PIN_TOUCH_CS  = 2;    // CS сенсора XPT2046 (см. примечание по прошивке!)
+static const int PIN_TOUCH_IRQ = 36;   // вход прерывания сенсора (input-only, опционально)
 static const int PIN_ETH_SCK   = 17;   // HSPI (SPI2_HOST) — только W5500
 static const int PIN_ETH_MISO  = 12;
 static const int PIN_ETH_MOSI  = 16;
@@ -137,12 +143,12 @@ static const int PIN_ETH_CS    = 15;   // RST и INT модуля не испо�
 static const int PIN_I2C_SDA   = 21;
 static const int PIN_I2C_SCL   = 22;
 static const int PIN_LASER_TX  = 25;   // питание лазерного излучателя
-static const int PIN_LASER_RX  = 32;   // DO фотоприёмника (компаратор LM393)
+static const int PIN_LASER_RX  = 34;   // DO фотоприёмника (input-only GPIO, v2.1)
 static const int PIN_LED_GREEN = 26;
 static const int PIN_LED_RED   = 27;
 static const int PIN_LED_AMBER = 14;
 static const int PIN_BUZZER    = 13;   // АКТИВНЫЙ buzzer (сам звучит)
-static const int PIN_BTN_REG   = 33;   // кнопка: режим регистрации карт
+static const int PIN_BTN_REG   = 35;   // кнопка регистрации (input-only GPIO, v2.1)
 
 // --- Тайминги ---
 static const uint32_t LASER_GRACE_MS = 20000; // луч выключен после прохода карты, не более 20 с
@@ -154,8 +160,8 @@ static const uint32_t SESSION_MS     = 8UL * 3600UL * 1000UL; // сессия а
 // ======================= ГЛОБАЛЬНЫЕ ==========================
 Preferences   prefs;
 RTC_DS3231    rtc;
-hd44780_I2Cexp lcd;                    // адрес и чип переходника определит сама
-bool          g_lcdOk = false;
+TFT_eSPI      tft = TFT_eSPI();        // ILI9341 320x240, пины — в User_Setup.h (см. доки)
+bool          g_lcdOk = false;         // true, если TFT успешно инициализирован
 MFRC522       rfid(PIN_RFID_SS, PIN_RFID_RST);
 WebServer     server(80);
 DNSServer     dns;
